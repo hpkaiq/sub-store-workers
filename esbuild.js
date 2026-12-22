@@ -207,6 +207,8 @@ const peggyPrecompilePlugin = {
             'peggy',
         );
 
+        const generateParser = /\bpeggy\s*\.\s*generate\(\s*grammars\s*\)/g;
+
         // 拦截 peggy 文法文件
         build.onLoad(
             { filter: /parsers[\\/]peggy[\\/].*\.js$/ },
@@ -229,38 +231,31 @@ const peggyPrecompilePlugin = {
 
                 const grammar = grammarMatch[1];
 
+                if (!source.match(generateParser)) {
+                    throw new Error('Could not find peggy.generate(grammars) in ' + args.path);
+                }
+
                 try {
                     const peggy = require('peggy');
                     // 生成解析器源码
                     const parserSource = peggy.generate(grammar, {
                         output: 'source',
-                        format: 'commonjs',
+                        format: 'bare',
                     });
 
-                    // 构建替代模块
-                    const contents = `
-let parser;
-export default function getParser() {
-    if (!parser) {
-        parser = (function() {
-            var module = { exports: {} };
-            var exports = module.exports;
-            ${parserSource}
-            return module.exports;
-        })();
-    }
-    return parser;
-}
-`;
+                    // 保留原模块的导出和传给 parse() 的辅助函数。
+                    const contents = source
+                        .replace(/^[ \t]*import\s+peggy\s+from\s+['"]peggy['"];?[ \t]*\r?\n/m, '')
+                        .replace(grammarMatch[0], '')
+                        .replace(generateParser, () => '(' + parserSource.trim() + ')');
                     console.log(
                         `[peggy-precompile] Pre-compiled: ${path.basename(args.path)}`,
                     );
-                    return { contents, loader: 'js' };
+                    return { contents, loader: 'js', resolveDir: path.dirname(args.path) };
                 } catch (e) {
-                    console.error(
+                    throw new Error(
                         `[peggy-precompile] Failed to compile ${path.basename(args.path)}: ${e.message}`,
                     );
-                    return null; // 回退到原始处理
                 }
             },
         );
